@@ -77,3 +77,82 @@ export function Field({ label, icon, hint, required, type = "text", className = 
     </label>
   );
 }
+
+
+/* ---------- Choose-a-method step (Google vs email) ---------- */
+
+const MailIcon = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="m4 7 8 6 8-6" />
+  </svg>
+);
+
+const BackIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="m15 18-6-6 6-6" />
+  </svg>
+);
+
+/** First step of every auth screen. `google` is the <GoogleAuth /> element. */
+export function MethodPicker({ google, emailLabel = "Continue with email", onEmail }) {
+  return (
+    <div className="ac-picker">
+      {google && (
+        <>
+          <div className="ac-google">{google}</div>
+          <div className="ac-or" role="separator" aria-label="or"><span>or</span></div>
+        </>
+      )}
+      <button type="button" className="ac-email" onClick={onEmail}>
+        <MailIcon />
+        <span>{emailLabel}</span>
+      </button>
+    </div>
+  );
+}
+
+export function BackButton({ onClick, children }) {
+  return (
+    <button type="button" className="ac-back" onClick={onClick}>
+      <BackIcon />
+      <span>{children}</span>
+    </button>
+  );
+}
+
+/** Shows which Google account is being used. */
+export function GoogleProfile({ profile }) {
+  const name = [profile.first_name, profile.last_name].filter(Boolean).join(" ");
+  const initial = (name || profile.email || "G").charAt(0).toUpperCase();
+  return (
+    <div className="ac-profile">
+      {profile.picture
+        ? <img src={profile.picture} alt="" referrerPolicy="no-referrer" />
+        : <span className="ac-av" aria-hidden="true">{initial}</span>}
+      <div className="ac-profile-t">
+        {name && <b>{name}</b>}
+        <small>{profile.email}</small>
+      </div>
+    </div>
+  );
+}
+
+/** Reads name, email and photo from the Google ID token. Display only: the backend still verifies the token. */
+export function decodeGoogleCredential(credential) {
+  const empty = { email: "", first_name: "", last_name: "", picture: "" };
+  try {
+    const b64 = credential.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const json = decodeURIComponent(
+      atob(b64).split("").map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2)).join("")
+    );
+    const p = JSON.parse(json);
+    return { email: p.email || "", first_name: p.given_name || "", last_name: p.family_name || "", picture: p.picture || "" };
+  } catch {
+    return empty;
+  }
+}
+
+/** Stops Google from silently re-selecting the same account after the user says "no". */
+export function forgetGoogleChoice() {
+  try { window.google?.accounts?.id?.disableAutoSelect?.(); } catch { /* ignore */ }
+}

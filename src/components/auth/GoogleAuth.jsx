@@ -4,11 +4,13 @@ import { authApi } from "../../api/auth";
 import { apiErrorMessage } from "../../api/client";
 import { useAuth } from "../../context/AuthContext";
 import Button from "../ui/Button";
-import { AuthAlert, Field } from "./AuthShell";
-import LocationFields from "../location/LocationFields";
+import { AuthAlert, Field, decodeGoogleCredential } from "./AuthShell";
 
 const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || "";
 const GIS_SRC = "https://accounts.google.com/gsi/client";
+
+/** False when VITE_GOOGLE_CLIENT_ID is missing: pages then show the email option only. */
+export const GOOGLE_ENABLED = Boolean(CLIENT_ID);
 
 let gisPromise = null;
 function loadGis() {
@@ -34,137 +36,133 @@ const randomNonce = () => {
 };
 
 /**
- * "Continue with Google". Google only proves who the person is; the backend verifies the ID token
- * (signature, audience, expiry, verified e-mail, nonce) and then issues SFMS's own session.
+ * The "Continue with Google" button only. Google proves who the person is; the backend verifies the
+ * ID token (signature, audience, expiry, verified e-mail, nonce) and then issues SFMS's own session.
  *
- * Three outcomes:
- *   authenticated     -> signed in
- *   link_required     -> an SFMS account already uses this e-mail: the user proves it's theirs with its password
- *   profile_required  -> first time with Google: ask for the few details Google doesn't provide
+ * The page decides what to show for each outcome:
+ *   authenticated     -> handled here (session started), then onSuccess()
+ *   link_required     -> onLinkRequired({ ticket, emailHint })   an SFMS account already uses this e-mail
+ *   profile_required  -> onProfileRequired({ ticket, email, first_name, last_name, picture })   no SFMS account yet
+ *   any failure       -> onError(message)
  */
-export default function GoogleAuth({ onSuccess, label = "signin_with" }) {
+export default function GoogleAuth({ onSuccess, onProfileRequired, onLinkRequired, onError, label = "continue_with" }) {
   const { finishLogin } = useAuth();
   const buttonRef = useRef(null);
   const nonceRef = useRef(randomNonce());
-  const [step, setStep] = useState("button"); // button | link | profile
-  const [ticket, setTicket] = useState("");
-  const [emailHint, setEmailHint] = useState("");
-  const [password, setPassword] = useState("");
-  const [profile, setProfile] = useState({ first_name: "", last_name: "", username: "", phone_number: "", country: "", state: "", city: "", postal_code: "" });
-  const [error, setError] = useState("");
+  const handlers = useRef({});
+  handlers.current = { onSuccess, onProfileRequired, onLinkRequired, onError };
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
-  const done = async (result) => {
-    if (result.status === "authenticated") {
-      await finishLogin();
-      toast.success("Signed in with Google.");
-      onSuccess?.();
-    } else if (result.status === "link_required") {
-      setTicket(result.ticket);
-      setEmailHint(result.email_hint || "");
-      setStep("link");
-    } else if (result.status === "profile_required") {
-      setTicket(result.ticket);
-      setProfile((p) => ({ ...p, first_name: result.prefill?.first_name || "", last_name: result.prefill?.last_name || "" }));
-      setStep("profile");
-    }
+  const report = (message) => {
+    setError(message);
+    handlers.current.onError?.(message);
   };
 
-  const run = async (fn) => {
+  const run = async (credential) => {
     setBusy(true);
-    setError("");
+    report("");
     try {
-      await done(await fn());
+      const result = await authApi.googleLogin(credential, nonceRef.current);
+      if (result.status === "authenticated") {
+        await finishLogin();
+        toast.success("Signed in with Google.");
+        handlers.current.onSuccess?.();
+      } else if (result.status === "link_required") {
+        handlers.current.onLinkRequired?.({ ticket: result.ticket, emailHint: result.email_hint || "" });
+      } else if (result.status === "profile_required") {
+        const info = decodeGoogleCredential(credential);
+        handlers.current.onProfileRequired?.({
+          ticket: result.ticket,
+          email: info.email,
+          picture: info.picture,
+          first_name: result.prefill?.first_name || info.first_name,
+          last_name: result.prefill?.last_name || info.last_name,
+        });
+      }
     } catch (err) {
-      const code = err?.response?.data?.detail?.code;
-      if (code === "ticket_invalid" || code === "ticket_used") setStep("button");
-      setError(apiErrorMessage(err, "Google sign-in failed. Please try again."));
+      report(apiErrorMessage(err, "Google sign-in failed. Please try again."));
     } finally {
       setBusy(false);
     }
   };
 
   useEffect(() => {
-    if (!CLIENT_ID || step !== "button") return undefined;
+    if (!CLIENT_ID) return undefined;
     let cancelled = false;
     loadGis()
       .then(() => {
-        if (cancelled || !buttonRef.current) return;
+        const el = buttonRef.current;
+        if (cancelled || !el) return;
         window.google.accounts.id.initialize({
           client_id: CLIENT_ID,
           nonce: nonceRef.current,
-          callback: (response) => run(() => authApi.googleLogin(response.credential, nonceRef.current)),
+          callback: (response) => run(response.credential),
           ux_mode: "popup",
           auto_select: false,
         });
-        window.google.accounts.id.renderButton(buttonRef.current, {
+        window.google.accounts.id.renderButton(el, {
           type: "standard", theme: "outline", size: "large", text: label, shape: "pill",
-          width: Math.min(360, buttonRef.current.parentElement?.clientWidth || 320),
+          width: Math.max(200, Math.min(400, el.clientWidth || 320)),
         });
       })
-      .catch((err) => !cancelled && setError(err.message));
+      .catch((err) => !cancelled && report(err.message));
     return () => { cancelled = true; };
-  }, [step, label]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [label]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!CLIENT_ID) return null;
 
-  const submitLink = (e) => { e.preventDefault(); if (password) run(() => authApi.googleLink(ticket, password)); };
-  const submitProfile = (e) => {
+  return (
+    <div className="au-google">
+      {error && !onError && <AuthAlert>{error}</AuthAlert>}
+      <div
+        ref={buttonRef}
+        style={{ display: "flex", justifyContent: "center", minHeight: 44, opacity: busy ? 0.6 : 1, pointerEvents: busy ? "none" : "auto" }}
+      />
+    </div>
+  );
+}
+
+/**
+ * Shown when an SFMS account already uses the Google e-mail: the person proves it's theirs with the
+ * SFMS password once. `onExpired(message)` is called if the ticket ran out, so the page can go back.
+ */
+export function GoogleLinkForm({ ticket, emailHint, onSuccess, onExpired }) {
+  const { finishLogin } = useAuth();
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = async (e) => {
     e.preventDefault();
-    if (!profile.username.trim() || !profile.first_name.trim() || !profile.last_name.trim()) { setError("Please fill in your name and a username."); return; }
-    if (!profile.country || !profile.state.trim()) { setError("Please select your country and enter a state / province."); return; }
-    run(() => authApi.googleComplete({
-      ticket,
-      username: profile.username.trim(),
-      first_name: profile.first_name.trim(),
-      last_name: profile.last_name.trim(),
-      phone_number: profile.phone_number.trim() || null,
-      country: profile.country,
-      state: profile.state.trim(),
-      city: profile.city.trim() || null,
-      postal_code: profile.postal_code.trim() || null,
-    }));
+    if (!password) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await authApi.googleLink(ticket, password);
+      if (result?.status === "authenticated") {
+        await finishLogin();
+        toast.success("Signed in with Google.");
+        onSuccess?.();
+      }
+    } catch (err) {
+      const message = apiErrorMessage(err, "Could not connect your Google account.");
+      const code = err?.response?.data?.detail?.code;
+      if (code === "ticket_invalid" || code === "ticket_used") onExpired?.(message);
+      else setError(message);
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
-    <div className="au-google">
+    <form onSubmit={submit} noValidate>
       {error && <AuthAlert>{error}</AuthAlert>}
-
-      {step === "button" && (
-        <>
-          <div ref={buttonRef} style={{ display: "flex", justifyContent: "center", minHeight: 44, opacity: busy ? 0.6 : 1, pointerEvents: busy ? "none" : "auto" }} />
-          <div style={{ display: "flex", alignItems: "center", gap: 12, margin: "18px 0 6px", color: "#62728f", fontSize: 12, fontWeight: 600 }}>
-            <span style={{ flex: 1, height: 1, background: "#dce7f8" }} /> OR <span style={{ flex: 1, height: 1, background: "#dce7f8" }} />
-          </div>
-        </>
-      )}
-
-      {step === "link" && (
-        <form onSubmit={submitLink} noValidate>
-          <p style={{ fontSize: 14, margin: "0 0 12px" }}>
-            An SFMS account already exists for <b>{emailHint}</b>. Enter its password once to connect your Google account.
-          </p>
-          <Field label="SFMS password" icon="lock" type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-          <Button type="submit" className="w-full" loading={busy}>Connect Google and sign in</Button>
-          <Button type="button" variant="secondary" className="w-full" style={{ marginTop: 8 }} onClick={() => { setStep("button"); setError(""); setPassword(""); }}>Cancel</Button>
-        </form>
-      )}
-
-      {step === "profile" && (
-        <form onSubmit={submitProfile} noValidate>
-          <p style={{ fontSize: 14, margin: "0 0 12px" }}>Almost there: a few details to finish creating your SFMS account.</p>
-          <div className="au-grid">
-            <Field label="First name" icon="user" required maxLength={80} value={profile.first_name} onChange={(e) => setProfile({ ...profile, first_name: e.target.value })} />
-            <Field label="Last name" icon="user" required maxLength={80} value={profile.last_name} onChange={(e) => setProfile({ ...profile, last_name: e.target.value })} />
-          </div>
-          <Field label="Username" icon="at" required minLength={3} maxLength={50} hint="Start with a letter; letters, numbers and underscores only." value={profile.username} onChange={(e) => setProfile({ ...profile, username: e.target.value })} />
-          <Field label="Phone number" icon="phone" type="tel" maxLength={30} hint="Optional." value={profile.phone_number} onChange={(e) => setProfile({ ...profile, phone_number: e.target.value })} />
-          <LocationFields required idPrefix="google-location" country={profile.country} state={profile.state} city={profile.city} postalCode={profile.postal_code} onChange={(u) => setProfile((p) => ({ ...p, ...u }))} />
-          <p className="au-hint" style={{ margin: "-4px 0 16px" }}>Your country sets the currency you will see.</p>
-          <Button type="submit" className="w-full" loading={busy}>Create account</Button>
-          <Button type="button" variant="secondary" className="w-full" style={{ marginTop: 8 }} onClick={() => { setStep("button"); setError(""); }}>Cancel</Button>
-        </form>
-      )}
-    </div>
+      <p className="ac-text">
+        An SFMS account already exists for <b>{emailHint}</b>. Enter its password once to connect your Google account.
+      </p>
+      <Field label="SFMS password" icon="lock" type="password" required autoFocus autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+      <Button type="submit" className="w-full" loading={busy}>Connect Google and log in</Button>
+    </form>
   );
 }
