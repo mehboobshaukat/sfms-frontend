@@ -16,6 +16,7 @@ const About = lazy(() => import("./pages/public/About"));
 const Features = lazy(() => import("./pages/public/Features"));
 const HowItWorks = lazy(() => import("./pages/public/HowItWorks"));
 const Contact = lazy(() => import("./pages/public/Contact"));
+const Downloads = lazy(() => import("./pages/public/Downloads"));
 
 const Login = lazy(() => import("./pages/auth/Login"));
 const Register = lazy(() => import("./pages/auth/Register"));
@@ -50,7 +51,7 @@ const Contacts = lazy(() => import("./pages/settings/Contacts"));
 const PaymentMethods = lazy(() => import("./pages/settings/PaymentMethods"));
 const Priorities = lazy(() => import("./pages/settings/Priorities"));
 
-const PUBLIC_PATH = /^\/(features|how-it-works|about|contact|login|register|forgot-password|reset-password|verify-email)?\/?$/;
+const PUBLIC_PATH = /^\/(features|how-it-works|about|contact|downloads|login|register|forgot-password|reset-password|verify-email)?\/?$/;
 
 /** Shown while a page chunk downloads. The branded loader appears only inside the signed-in app, and only if it takes a moment. */
 function PageFallback() {
@@ -69,6 +70,7 @@ export default function App() {
         <Route path="/features" element={<Features />} />
         <Route path="/how-it-works" element={<HowItWorks />} />
         <Route path="/contact" element={<Contact />} />
+        <Route path="/downloads" element={<Downloads />} />
 
         <Route path="/login" element={<PublicOnlyRoute><Login /></PublicOnlyRoute>} />
         <Route path="/register" element={<PublicOnlyRoute><Register /></PublicOnlyRoute>} />

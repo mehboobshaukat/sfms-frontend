@@ -16,6 +16,7 @@ const LINKS = [
   { to: "/how-it-works", label: "How It Works" },
   { to: "/about", label: "About" },
   { to: "/contact", label: "Contact" },
+  { to: "/downloads", label: "Download" },
 ];
 
 function Brand({ tagline = true }) {
