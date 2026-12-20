@@ -7,7 +7,8 @@ const DEFAULT_DESCRIPTION =
 // Replace with the real production origin when deploying — used to build
 // absolute canonical/OG urls. Falls back to the current origin at runtime
 // for local/staging environments so links are still correct there.
-const SITE_URL = "https://sfms.app";
+const SITE_URL = "https://sfms.xyz";
+const DEFAULT_OG_IMAGE = "https://sfms.xyz/og-image.webp";
 
 function absoluteUrl(path = "/") {
   const origin = typeof window !== "undefined" && window.location?.origin ? window.location.origin : SITE_URL;
@@ -26,6 +27,7 @@ export default function Seo({
   title,
   description = DEFAULT_DESCRIPTION,
   path = typeof window !== "undefined" ? window.location.pathname : "/",
+  image = DEFAULT_OG_IMAGE,
   noindex = false,
   jsonLd = null,
 }) {
@@ -44,12 +46,14 @@ export default function Seo({
       <meta property="og:site_name" content={SITE_NAME} />
       <meta property="og:title" content={fullTitle} />
       <meta property="og:description" content={description} />
+      <meta property="og:image" content={image} />
       <meta property="og:url" content={canonical} />
 
       {/* Twitter */}
       <meta name="twitter:card" content="summary_large_image" />
       <meta name="twitter:title" content={fullTitle} />
       <meta name="twitter:description" content={description} />
+      <meta name="twitter:image" content={image} />
 
       {jsonLd && <script type="application/ld+json">{JSON.stringify(jsonLd)}</script>}
     </Helmet>
